@@ -252,7 +252,7 @@ def render_kmap_svg(
                     f'fill="{fill_bg}" stroke="#CBD5E1" stroke-width="1"/>'
                 )
                 svg.append(
-                    f'<text x="{cx + cell - 4:.1f}" y="{cy + 11:.1f}" text-anchor="end" class="km-idx">{m}</text>'
+                    f'<text x="{cx + cell - 6:.1f}" y="{cy + 13:.1f}" text-anchor="end" class="km-idx">{m}</text>'
                 )
                 svg.append(
                     f'<text x="{cx + cell / 2:.1f}" y="{cy + cell / 2 + 6:.1f}" text-anchor="middle" class="{val_cls}">'

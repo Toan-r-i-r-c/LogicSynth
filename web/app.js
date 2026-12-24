@@ -246,25 +246,35 @@ from logicsynth_api.handlers import call as ls_call
 
   // ==================== Helpers: Code Highlight, Copy, Download ====================
   function highlightVerilog(code) {
-    let s = esc(code);
-    s = s.replace(/(\/\/[^\n]*)/g, '<span class="tok-com">$1</span>');
-    s = s.replace(/("(?:[^"\\]|\\.)*")/g, '<span class="tok-str">$1</span>');
-    s = s.replace(
-      /\b(module|endmodule|input|output|wire|reg|integer|localparam|assign|initial|begin|end|for|if|else|and|or|not|nand|nor|buf|timescale)\b/g,
-      '<span class="tok-kw">$1</span>'
-    );
-    s = s.replace(/\b(\d+'[bdh][0-9a-fA-FxX_]+)\b/g, '<span class="tok-num">$1</span>');
-    return s;
+    const tokenRe =
+      /(\/\/[^\n]*|"(?:[^"\\]|\\.)*"|\b\d+'[bdh][0-9a-fA-FxX_]+\b|\b(?:module|endmodule|input|output|wire|reg|integer|localparam|assign|initial|begin|end|for|if|else|and|or|not|nand|nor|buf|timescale)\b)/g;
+    let out = "";
+    let last = 0;
+    for (const m of code.matchAll(tokenRe)) {
+      out += esc(code.slice(last, m.index));
+      const tok = m[0];
+      if (tok.startsWith("//")) out += `<span class="tok-com">${esc(tok)}</span>`;
+      else if (tok.startsWith('"')) out += `<span class="tok-str">${esc(tok)}</span>`;
+      else if (/^\d+'/.test(tok)) out += `<span class="tok-num">${esc(tok)}</span>`;
+      else out += `<span class="tok-kw">${esc(tok)}</span>`;
+      last = m.index + tok.length;
+    }
+    return out + esc(code.slice(last));
   }
 
   function highlightLean(code) {
-    let s = esc(code);
-    s = s.replace(/(\/-[\s\S]*?-\/|--[^\n]*)/g, '<span class="tok-com">$1</span>');
-    s = s.replace(
-      /\b(namespace|end|abbrev|def|inductive|where|theorem|by|induction|cases|simp|simp_all|only|rw|rfl|decide|omega|generalize|intro|subst|have|apply|exact|constructor|unfold|first|match|with|fun|let|deriving|Repr|Prop|Bool|Nat|List|true|false)\b/g,
-      '<span class="tok-kw">$1</span>'
-    );
-    return s;
+    const tokenRe =
+      /(\/-[\s\S]*?-\/|--[^\n]*|\b(?:namespace|end|abbrev|def|inductive|where|theorem|by|induction|cases|simp|simp_all|only|rw|rfl|decide|omega|generalize|intro|subst|have|apply|exact|constructor|unfold|first|match|with|fun|let|deriving|Repr|Prop|Bool|Nat|List|true|false)\b)/g;
+    let out = "";
+    let last = 0;
+    for (const m of code.matchAll(tokenRe)) {
+      out += esc(code.slice(last, m.index));
+      const tok = m[0];
+      if (tok.startsWith("/-") || tok.startsWith("--")) out += `<span class="tok-com">${esc(tok)}</span>`;
+      else out += `<span class="tok-kw">${esc(tok)}</span>`;
+      last = m.index + tok.length;
+    }
+    return out + esc(code.slice(last));
   }
 
   async function copyText(text, label = "Đã sao chép") {

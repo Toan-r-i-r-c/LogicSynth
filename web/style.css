@@ -985,6 +985,10 @@ details.adv-box summary {
   border-radius: var(--radius-md);
 }
 
+.table-wrap:empty {
+  display: none;
+}
+
 table.data-table {
   width: 100%;
   border-collapse: collapse;

@@ -299,7 +299,14 @@ def handle_synthesize(payload: Mapping[str, Any]) -> dict[str, Any]:
                 "lb_root_indep": pr.cover.lb_root_indep,
                 "lb_root_lagrangian": pr.cover.lb_root_lagrangian,
                 "alternatives": list(pr.alternative_expressions),
-                "reduction_log": list(pr.cover.reduction_log),
+                "reduction_log": [
+                    __import__("re").sub(
+                        r"hàng (\d+)",
+                        lambda m: f"P{int(m.group(1)) + 1}",
+                        line,
+                    )
+                    for line in pr.cover.reduction_log
+                ],
                 "cover_elapsed_ms": round(pr.cover.elapsed_ms, 3),
                 "kmap_svg": kmap_svg,
                 "qm_columns": qm_data,
@@ -389,7 +396,7 @@ def handle_simulate(payload: Mapping[str, Any]) -> dict[str, Any]:
 
     hf = minimize_hazard_free(f, min_cubes)
     sim_min = simulate_transition(f.var_names, min_cubes, init_vals, toggle_var, t_end=5)
-    sim_hf = simulate_transition(f.var_names, hf.hazard_free_cubes, init_vals, toggle_var, t_end=4)
+    sim_hf = simulate_transition(f.var_names, hf.hazard_free_cubes, init_vals, toggle_var, t_end=5)
 
     return {
         "ok": True,
