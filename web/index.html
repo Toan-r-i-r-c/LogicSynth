@@ -1,0 +1,479 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>LogicSynth — Trình tổng hợp mạch logic tổ hợp (Đề tài 35)</title>
+  <meta name="description" content="Ứng dụng web tổng hợp mạch logic tổ hợp bằng Quine–McCluskey, Petrick, nhánh cận, bìa Karnaugh, ánh xạ NAND/NOR, Verilog, phân tích chạy đua tĩnh-1 và chứng minh Lean 4." />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M3 8h4M3 16h4M7 5v14h4a7 7 0 0 0 0-14H7Z"/>
+            <circle cx="20" cy="12" r="2"/>
+          </svg>
+        </div>
+        <div class="brand-text">
+          <h1>LogicSynth</h1>
+          <p>Trình tổng hợp mạch logic tổ hợp · Đề tài 35</p>
+        </div>
+      </div>
+
+      <nav class="nav-views" aria-label="Điều hướng chính">
+        <button type="button" class="nav-btn active" data-view="synth" id="nav-synth">Tổng hợp</button>
+        <button type="button" class="nav-btn" data-view="bench" id="nav-bench">Thực nghiệm</button>
+        <button type="button" class="nav-btn" data-view="lean" id="nav-lean">Lean 4</button>
+      </nav>
+
+      <div class="engine-status" id="engine-status" title="Chế độ thực thi lõi thuật toán">
+        <span class="engine-dot loading" id="engine-dot"></span>
+        <span id="engine-label">Đang kết nối…</span>
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- ==================== VIEW 1: SYNTHESIS WORKBENCH ==================== -->
+    <section id="view-synth" class="view-panel active">
+      <div class="workbench">
+        <!-- Left Input Panel -->
+        <aside class="panel">
+          <div class="panel-head">
+            <h2>Nhập hàm Boole</h2>
+            <span class="badge badge-neutral" id="shortcut-hint">Ctrl+Enter</span>
+          </div>
+          <div class="panel-body">
+            <div class="presets-row" aria-label="Ví dụ có sẵn">
+              <button type="button" class="preset-chip" data-preset="ex66">Ví dụ 6.6</button>
+              <button type="button" class="preset-chip" data-preset="ex67">Ví dụ 6.7</button>
+              <button type="button" class="preset-chip" data-preset="dc4">Có DC</button>
+              <button type="button" class="preset-chip" data-preset="adder">Bộ cộng 1 bit</button>
+              <button type="button" class="preset-chip" data-preset="hazard">Mẫu chạy đua</button>
+              <button type="button" class="preset-chip" data-preset="rd53">PLA rd53</button>
+              <button type="button" class="preset-chip" data-preset="xor5">PLA xor5</button>
+            </div>
+
+            <div class="mode-tabs" role="tablist">
+              <button type="button" class="mode-tab active" data-mode="minterms" id="tab-mode-minterms">Minterm</button>
+              <button type="button" class="mode-tab" data-mode="truth" id="tab-mode-truth">Bảng chân lý</button>
+              <button type="button" class="mode-tab" data-mode="expr" id="tab-mode-expr">Biểu thức</button>
+              <button type="button" class="mode-tab" data-mode="pla" id="tab-mode-pla">PLA</button>
+            </div>
+
+            <!-- Mode: Minterms / Maxterms -->
+            <div id="pane-minterms" class="mode-pane active">
+              <div class="field-row">
+                <div>
+                  <label class="field-label" for="inp-n">Số biến n</label>
+                  <input type="number" id="inp-n" min="1" max="16" value="4" />
+                </div>
+                <div>
+                  <label class="field-label" for="inp-vars">Tên biến</label>
+                  <input type="text" id="inp-vars" class="mono" value="w,x,y,z" placeholder="vd: w,x,y,z" />
+                </div>
+              </div>
+              <div class="field">
+                <label class="field-label" for="inp-term-kind">Loại chỉ số</label>
+                <div class="segmented">
+                  <button type="button" class="seg-btn active" data-term-kind="minterms">Minterm (∑m)</button>
+                  <button type="button" class="seg-btn" data-term-kind="maxterms">Maxterm (∏M)</button>
+                </div>
+              </div>
+              <div class="field">
+                <label class="field-label" for="inp-terms" id="lbl-terms">Danh sách minterm</label>
+                <input type="text" id="inp-terms" class="mono" value="0,1,4-7,13-15" placeholder="0,1,4-7,13-15" />
+                <div class="field-hint">Hỗ trợ khoảng (4-7) và dấu phẩy hoặc khoảng trắng.</div>
+              </div>
+              <div class="field">
+                <label class="field-label" for="inp-dc">Không xác định (Don't-care)</label>
+                <input type="text" id="inp-dc" class="mono" value="" placeholder="vd: 10-12" />
+              </div>
+            </div>
+
+            <!-- Mode: Truth table -->
+            <div id="pane-truth" class="mode-pane">
+              <div class="field">
+                <label class="field-label" for="inp-truth">Chuỗi giá trị (độ dài 2ⁿ: 0, 1, -)</label>
+                <input type="text" id="inp-truth" class="mono" value="1100111100000111" placeholder="1100111100000111" />
+                <div class="field-hint">Nhấn vào ô đầu ra bên dưới để đổi 0 → 1 → - (don't-care).</div>
+              </div>
+              <div class="tt-grid-wrap" id="tt-grid-wrap"></div>
+            </div>
+
+            <!-- Mode: Expression -->
+            <div id="pane-expr" class="mode-pane">
+              <div class="field">
+                <label class="field-label" for="inp-expr">Biểu thức Boole</label>
+                <textarea id="inp-expr" class="mono" placeholder="Ví dụ: w'y' + xz + xy&#10;Hoặc nhiều đầu ra:&#10;s = a^b^c&#10;co = ab + ac + bc">s = a^b^c
+co = ab+ac+bc</textarea>
+                <div class="sym-bar" aria-label="Chèn ký hiệu logic">
+                  <button type="button" class="sym-btn" data-sym="'">'</button>
+                  <button type="button" class="sym-btn" data-sym="¬">¬</button>
+                  <button type="button" class="sym-btn" data-sym="∧">∧</button>
+                  <button type="button" class="sym-btn" data-sym="∨">∨</button>
+                  <button type="button" class="sym-btn" data-sym="⊕">⊕</button>
+                  <button type="button" class="sym-btn" data-sym="→">→</button>
+                  <button type="button" class="sym-btn" data-sym="↔">↔</button>
+                  <button type="button" class="sym-btn" data-sym="↑">↑</button>
+                  <button type="button" class="sym-btn" data-sym="↓">↓</button>
+                  <button type="button" class="sym-btn" data-sym="(">(</button>
+                  <button type="button" class="sym-btn" data-sym=")">)</button>
+                </div>
+              </div>
+              <label class="check-row">
+                <input type="checkbox" id="inp-single-letter" checked />
+                <span>Chế độ biến một chữ cái (cho phép viết liền <code>ab'c</code>)</span>
+              </label>
+            </div>
+
+            <!-- Mode: PLA -->
+            <div id="pane-pla" class="mode-pane">
+              <div class="field">
+                <label class="field-label" for="inp-pla">Nội dung định dạng Espresso .pla</label>
+                <textarea id="inp-pla" class="mono" style="min-height: 150px;">.i 4
+.o 1
+.ilb w x y z
+.ob f
+000- 1
+01-- 1
+1101 1
+111- 1
+.e</textarea>
+                <div class="field-hint">Hỗ trợ .i, .o, .ilb, .ob, .type (f/fd/fr), .p, .e.</div>
+              </div>
+            </div>
+
+            <hr class="section-sep" />
+            <div class="options-title">Tùy chọn tổng hợp</div>
+
+            <div class="field-row-2">
+              <div>
+                <label class="field-label">Dạng chuẩn</label>
+                <div class="segmented">
+                  <button type="button" class="seg-btn active" data-form="SOP">SOP</button>
+                  <button type="button" class="seg-btn" data-form="POS">POS</button>
+                </div>
+              </div>
+              <div>
+                <label class="field-label">Thư viện cổng</label>
+                <div class="segmented cols-3">
+                  <button type="button" class="seg-btn" data-lib="AON">AON</button>
+                  <button type="button" class="seg-btn active" data-lib="NAND">NAND</button>
+                  <button type="button" class="seg-btn" data-lib="NOR">NOR</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="field-row-2">
+              <div>
+                <label class="field-label" for="inp-method">Thuật toán phủ</label>
+                <select id="inp-method">
+                  <option value="auto">Tự động (Petrick / B&amp;B)</option>
+                  <option value="petrick">Petrick (liệt kê tối ưu)</option>
+                  <option value="bnb">Nhánh cận (Lagrange LB)</option>
+                  <option value="greedy">Tham lam Chvátal</option>
+                </select>
+              </div>
+              <div>
+                <label class="field-label" for="inp-fanin">Fan-in tối đa</label>
+                <input type="number" id="inp-fanin" min="2" max="16" placeholder="Không giới hạn" />
+              </div>
+            </div>
+
+            <label class="check-row">
+              <input type="checkbox" id="inp-hazard" checked />
+              <span>Phân tích chạy đua tĩnh-1 &amp; tổng hợp không chạy đua</span>
+            </label>
+
+            <details class="adv-box">
+              <summary>Tùy chỉnh chi phí cổng CMOS (α + β·fan-in)</summary>
+              <div class="cost-grid">
+                <strong>Loại</strong><strong>α (cố định)</strong><strong>β (mỗi đầu vào)</strong>
+                <span>NAND</span>
+                <input type="number" id="cost-nand-a" value="0" min="0" step="0.5" />
+                <input type="number" id="cost-nand-b" value="2" min="0" step="0.5" />
+                <span>NOR</span>
+                <input type="number" id="cost-nor-a" value="0" min="0" step="0.5" />
+                <input type="number" id="cost-nor-b" value="2" min="0" step="0.5" />
+                <span>AND</span>
+                <input type="number" id="cost-and-a" value="2" min="0" step="0.5" />
+                <input type="number" id="cost-and-b" value="2" min="0" step="0.5" />
+                <span>OR</span>
+                <input type="number" id="cost-or-a" value="2" min="0" step="0.5" />
+                <input type="number" id="cost-or-b" value="2" min="0" step="0.5" />
+              </div>
+            </details>
+
+            <button type="button" class="btn-primary" id="btn-synthesize">
+              <span>Tổng hợp mạch</span>
+            </button>
+            <div class="error-banner" id="error-banner" role="alert"></div>
+          </div>
+        </aside>
+
+        <!-- Right Results Area -->
+        <div class="results-col">
+          <!-- Summary Card -->
+          <section class="panel summary-card" id="summary-card">
+            <div class="summary-top">
+              <div class="expr-display">
+                <div class="expr-label">Biểu thức tối thiểu</div>
+                <div class="expr-value" id="sum-expr">—</div>
+              </div>
+              <div class="badges-row" id="sum-badges"></div>
+            </div>
+
+            <div class="metrics-strip">
+              <div class="metric-item">
+                <span class="metric-label">Số từ tố</span>
+                <span class="metric-val" id="met-lits">—</span>
+                <span class="metric-sub" id="met-lits-sub"></span>
+              </div>
+              <div class="metric-item">
+                <span class="metric-label">Số cổng / Đầu vào</span>
+                <span class="metric-val" id="met-gates">—</span>
+                <span class="metric-sub" id="met-gates-sub"></span>
+              </div>
+              <div class="metric-item">
+                <span class="metric-label">Độ sâu logic</span>
+                <span class="metric-val" id="met-depth">—</span>
+                <span class="metric-sub" id="met-time"></span>
+              </div>
+              <div class="metric-item">
+                <span class="metric-label">Chi phí Transistor</span>
+                <span class="metric-val" id="met-cost">—</span>
+                <span class="metric-sub" id="met-lib-sub"></span>
+              </div>
+            </div>
+
+            <div class="lib-compare" id="lib-compare">
+              <span>So sánh thư viện:</span>
+            </div>
+          </section>
+
+          <!-- 6 Core Result Tabs Card -->
+          <section class="panel">
+            <div class="output-switcher" id="output-switcher">
+              <span>Đang xem đầu ra:</span>
+              <div id="output-chips" style="display:flex;gap:6px;flex-wrap:wrap;"></div>
+            </div>
+
+            <div class="result-tabs" role="tablist">
+              <button type="button" class="res-tab active" data-tab="kmap" id="tab-kmap">Bìa Karnaugh</button>
+              <button type="button" class="res-tab" data-tab="qm" id="tab-qm">Quine–McCluskey</button>
+              <button type="button" class="res-tab" data-tab="cover" id="tab-cover">Bảng phủ</button>
+              <button type="button" class="res-tab" data-tab="schematic" id="tab-schematic">Sơ đồ mạch</button>
+              <button type="button" class="res-tab" data-tab="verilog" id="tab-verilog">Verilog</button>
+              <button type="button" class="res-tab" data-tab="hazard" id="tab-hazard">Chạy đua</button>
+            </div>
+
+            <!-- Tab 1: Karnaugh Map -->
+            <div id="pane-kmap" class="tab-body active">
+              <div class="toolbar-row">
+                <h3>Bìa Karnaugh (mã Gray, tô nhóm)</h3>
+                <div class="toolbar-actions">
+                  <button type="button" class="btn-secondary" id="btn-dl-kmap">Tải SVG</button>
+                </div>
+              </div>
+              <div class="svg-stage kmap-stage" id="kmap-stage">
+                <div class="empty-note">Chưa có dữ liệu bìa Karnaugh.</div>
+              </div>
+            </div>
+
+            <!-- Tab 2: Quine-McCluskey steps -->
+            <div id="pane-qm" class="tab-body">
+              <div class="toolbar-row">
+                <h3>Bảng gộp Quine–McCluskey (Thuật toán 1 — bảng băm)</h3>
+                <span class="badge badge-neutral" id="qm-pi-count">0 PI</span>
+              </div>
+              <div id="qm-container"></div>
+            </div>
+
+            <!-- Tab 3: Cover Table -->
+            <div id="pane-cover" class="tab-body">
+              <div class="cert-bar" id="cover-cert"></div>
+              <div class="toolbar-row">
+                <h3>Bảng phủ implicant nguyên tố</h3>
+                <span class="field-hint">★ Implicant thiết yếu · ✓ Được chọn</span>
+              </div>
+              <div class="table-wrap" id="cover-table-wrap"></div>
+              <div id="cover-alts-wrap"></div>
+              <div id="cover-log-wrap"></div>
+            </div>
+
+            <!-- Tab 4: Circuit Schematic -->
+            <div id="pane-schematic" class="tab-body">
+              <div class="toolbar-row">
+                <h3 id="schematic-title">Sơ đồ mạch logic</h3>
+                <div class="toolbar-actions">
+                  <button type="button" class="btn-secondary" id="btn-zoom-out">−</button>
+                  <button type="button" class="btn-secondary" id="btn-zoom-reset">100%</button>
+                  <button type="button" class="btn-secondary" id="btn-zoom-in">+</button>
+                  <button type="button" class="btn-secondary" id="btn-dl-schematic">Tải SVG</button>
+                </div>
+              </div>
+              <div class="svg-stage schematic-stage" id="schematic-stage"></div>
+              <div id="gate-breakdown" style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap;"></div>
+            </div>
+
+            <!-- Tab 5: Verilog & Testbench -->
+            <div id="pane-verilog" class="tab-body">
+              <div class="code-pane-grid">
+                <div class="code-card">
+                  <div class="code-head">
+                    <span>Mô-đun Verilog cấu trúc</span>
+                    <div style="display:flex;gap:6px;">
+                      <button type="button" class="btn-secondary" id="btn-copy-verilog">Sao chép</button>
+                      <button type="button" class="btn-secondary" id="btn-dl-verilog">Tải .v</button>
+                    </div>
+                  </div>
+                  <pre class="code-block" id="verilog-code"></pre>
+                </div>
+                <div class="code-card">
+                  <div class="code-head">
+                    <span>Testbench vét cạn (2ⁿ vector)</span>
+                    <div style="display:flex;gap:6px;">
+                      <button type="button" class="btn-secondary" id="btn-copy-tb">Sao chép</button>
+                      <button type="button" class="btn-secondary" id="btn-dl-tb">Tải _tb.v</button>
+                    </div>
+                  </div>
+                  <pre class="code-block" id="tb-code"></pre>
+                </div>
+              </div>
+            </div>
+
+            <!-- Tab 6: Static-1 Hazard & Waveform -->
+            <div id="pane-hazard" class="tab-body">
+              <div id="hazard-summary"></div>
+              <div class="sim-controls" id="sim-controls" style="display:none;">
+                <span style="font-size:12px;font-weight:600;color:var(--ink-2);">Đặt đầu vào &amp; đảo 1 biến:</span>
+                <div id="sim-vec-btns" style="display:flex;gap:6px;flex-wrap:wrap;"></div>
+                <span style="color:var(--border-strong);">|</span>
+                <div id="sim-toggle-btns" style="display:flex;gap:6px;flex-wrap:wrap;"></div>
+              </div>
+              <div class="wave-grid" id="wave-grid"></div>
+              <div id="hazard-list-wrap" style="margin-top:14px;"></div>
+            </div>
+          </section>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== VIEW 2: BENCHMARKS & REPORT DATA ==================== -->
+    <section id="view-bench" class="view-panel">
+      <div class="page-header">
+        <div>
+          <h2>Thực nghiệm &amp; Đánh giá (Chương 6)</h2>
+          <p>Chạy lại benchmark trực tiếp (bảng băm vs Thuật toán 6.1, họ cận dưới Tₙ) và tra cứu toàn bộ 30 mạch MCNC trong báo cáo.</p>
+        </div>
+        <button type="button" class="btn-primary" style="width:auto;" id="btn-run-bench">Chạy benchmark trực tiếp (SEED = 20261216)</button>
+      </div>
+
+      <div class="bench-grid">
+        <div class="panel">
+          <div class="panel-head"><h2>Giai đoạn gộp QM: Bảng băm vs So từng cặp</h2></div>
+          <div class="panel-body">
+            <div class="chart-box" id="bench-chart-qm"><div class="empty-note">Nhấn “Chạy benchmark trực tiếp” để đo hiệu năng ngay trên môi trường hiện tại.</div></div>
+            <div class="table-wrap" style="margin-top:14px;" id="bench-table-qm"></div>
+          </div>
+        </div>
+        <div class="panel">
+          <div class="panel-head"><h2>Kiểm chứng cận dưới Θ(3ⁿ/n) — Họ Tₙ (Mệnh đề 4.13)</h2></div>
+          <div class="panel-body">
+            <div class="table-wrap" id="bench-table-tn"><div class="empty-note">Nhấn “Chạy benchmark trực tiếp” để kiểm chứng bằng chính thuật toán QM.</div></div>
+            <div class="panel" style="margin-top:16px;padding:12px 14px;background:var(--bg-subtle);">
+              <div style="font-size:12px;font-weight:700;margin-bottom:6px;">Kết quả trích từ báo cáo (Bảng 6.6)</div>
+              <table class="data-table">
+                <thead><tr><th>n</th><th>|PI(Tₙ)|</th><th>n!/((n/3)!)³</th><th>|PI|/(3ⁿ/n)</th><th>Thời gian</th></tr></thead>
+                <tbody>
+                  <tr><td class="mono-cell">3</td><td class="mono-cell">6</td><td class="mono-cell">6</td><td class="mono-cell">0,667</td><td class="mono-cell">0,07 ms</td></tr>
+                  <tr><td class="mono-cell">6</td><td class="mono-cell">90</td><td class="mono-cell">90</td><td class="mono-cell">0,741</td><td class="mono-cell">0,35 ms</td></tr>
+                  <tr><td class="mono-cell">9</td><td class="mono-cell">1 680</td><td class="mono-cell">1 680</td><td class="mono-cell">0,768</td><td class="mono-cell">9,8 ms</td></tr>
+                  <tr><td class="mono-cell">12</td><td class="mono-cell">34 650</td><td class="mono-cell">34 650</td><td class="mono-cell">0,782</td><td class="mono-cell">0,43 s</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-head">
+          <h2>Bảng 6.3 — Đối chiếu 30 mạch chuẩn MCNC với Espresso</h2>
+          <span class="badge badge-ok">29/30 tối ưu · 8 tốt hơn · 22 bằng</span>
+        </div>
+        <div class="panel-body">
+          <div class="table-wrap" id="mcnc-table-wrap"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== VIEW 3: LEAN 4 FORMALIZATION ==================== -->
+    <section id="view-lean" class="view-panel">
+      <div class="page-header">
+        <div>
+          <h2>Hình thức hóa bằng Lean 4 (Mục 4.8)</h2>
+          <p>Chỉ dùng Lean 4 core (không cần Mathlib), không có <code>sorry</code> — chứng minh máy kiểm chứng các định lý then chốt.</p>
+        </div>
+        <div style="display:flex;gap:8px;">
+          <button type="button" class="btn-secondary" id="btn-copy-lean">Sao chép mã Lean</button>
+          <button type="button" class="btn-secondary" id="btn-dl-lean">Tải LogicSynth.lean</button>
+        </div>
+      </div>
+
+      <div class="lean-grid">
+        <div class="panel">
+          <div class="panel-head"><h2>Danh mục định lý (Bảng 4.1)</h2></div>
+          <div class="panel-body">
+            <div class="theorem-item">
+              <div class="theorem-name">toNand_correct, toNor_correct</div>
+              <div class="theorem-desc">Định lý 6.2(e),(f): hệ {NAND} và {NOR} đầy đủ; dịch mọi biểu thức {¬, ∧, ∨, 0, 1} bảo toàn giá trị với mọi phép gán.</div>
+            </div>
+            <div class="theorem-item">
+              <div class="theorem-name">nandNand_correct</div>
+              <div class="theorem-desc">Mạch NAND–NAND hai tầng tương đương ngữ nghĩa với mọi dạng tuyển chuẩn tắc (DNF).</div>
+            </div>
+            <div class="theorem-item">
+              <div class="theorem-name">merge_lemma, merge_implicant</div>
+              <div class="theorem-desc">Đồng nhất thức xK ∨ x̄K = K và tính đúng của bước gộp Quine–McCluskey.</div>
+            </div>
+            <div class="theorem-item">
+              <div class="theorem-name">drop_literal</div>
+              <div class="theorem-desc">Nếu xóa một từ tố mà vẫn là implicant thì DNF mới biểu diễn đúng f và ít từ tố hơn ngặt.</div>
+            </div>
+            <div class="theorem-item">
+              <div class="theorem-name">minimal_terms_are_prime</div>
+              <div class="theorem-desc">Định lý 6.5: mọi DNF tối thiểu chỉ gồm các implicant nguyên tố của f.</div>
+            </div>
+            <div class="theorem-item">
+              <div class="theorem-name">example_6_7, example_6_7_counts</div>
+              <div class="theorem-desc">Kiểm chứng Ví dụ 6.7: dạng tối thiểu tương đương DNF đầy đủ (6 so với 18 từ tố).</div>
+            </div>
+          </div>
+        </div>
+        <div class="panel">
+          <div class="panel-head"><h2>lean/LogicSynth.lean</h2></div>
+          <div class="panel-body" style="padding:0;">
+            <pre class="code-block" id="lean-code" style="max-height:680px;border-radius:0 0 var(--radius-lg) var(--radius-lg);">Đang tải mã Lean 4…</pre>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <span>LogicSynth — Báo cáo bài tập lớn học phần Toán rời rạc, Đề tài 35 (Trường Đại học Việt Nhật, ĐHQGHN).</span>
+    <span>Hỗ trợ FastAPI + Pyodide WebAssembly · Kiểm chứng vét cạn 2ⁿ điểm.</span>
+  </footer>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  <script src="app.js"></script>
+</body>
+</html>

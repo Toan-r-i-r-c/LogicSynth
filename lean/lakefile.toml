@@ -1,0 +1,6 @@
+name = "logicsynth"
+version = "0.1.0"
+defaultTargets = ["LogicSynth"]
+
+[[lean_lib]]
+name = "LogicSynth"
