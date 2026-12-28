@@ -1,274 +1,361 @@
 /-!
-  LogicSynth — Lean 4 Formalization (Core Lean 4, no Mathlib, zero sorry)
-  Đề tài 35 — Toán rời rạc (Discrete Mathematics)
+# LogicSynth – hình thức hóa các định lý then chốt của Đề tài 35 (yêu cầu M6)
 
-  Formalized theorem groups (Table 4.1):
-  1. Functional completeness of {NAND} and {NOR} (Theorem 6.2(e), (f)):
-     `toNand_correct`, `toNor_correct`
-  2. Two-level AND-OR -> NAND-NAND equivalence:
-     `nandNand_correct`
-  3. Quine-McCluskey merge lemma (Equation 2.1):
-     `merge_lemma`, `merge_implicant`
-  4. Theorem 6.5 (every minimum DNF consists solely of prime implicants):
-     `drop_literal`, `minimal_terms_are_prime`
-  5. Textbook Example 6.7 verification:
-     `example_6_7`, `example_6_7_counts`
+Viết cho Lean 4 core (không cần Mathlib), theo Phụ lục B của giáo trình.
+Không còn chỗ chứng minh bỏ trống; CI chạy `lake build` để kiểm tra tự động (yêu cầu R9).
+
+Nội dung:
+1. Hệ {NAND} và hệ {NOR} là đầy đủ (Định lý 6.2e, 6.2f) – phép dịch mọi biểu
+   thức {¬, ∧, ∨, hằng} sang biểu thức chỉ dùng NAND (hoặc chỉ NOR) bảo toàn giá trị.
+2. Tính đúng của phép biến đổi AND–OR → NAND–NAND (mục T4 của đề tài).
+3. Bổ đề gộp của Quine–McCluskey: x·K ∨ x̄·K = K, nên gộp hai implicant
+   khác nhau đúng một biến cho một implicant (cơ sở của giai đoạn 1).
+4. Định lý 6.5: mọi dạng tuyển chuẩn tắc tối thiểu (theo số từ tố) chỉ gồm
+   implicant nguyên tố – phát biểu và chứng minh đầy đủ, không giả thiết thêm.
 -/
 
 namespace LogicSynth
 
+/-- Phép gán giá trị: biến được đánh số bằng số tự nhiên. -/
 abbrev Env := Nat → Bool
-abbrev Lit := Nat × Bool
-abbrev Term := List Lit
-abbrev Sop := List Term
 
-/-- Elementary Boolean gate primitives. -/
-def bnand (a b : Bool) : Bool := !(a && b)
-def bnor  (a b : Bool) : Bool := !(a || b)
+/-! ## 1. Hệ {NAND}, {NOR} đầy đủ -/
 
-/-- Boolean expression language over {0, 1, x_i, ¬, ∧, ∨}. -/
-inductive Expr where
-  | const (b : Bool)
-  | var   (i : Nat)
-  | not   (e : Expr)
-  | and   (a b : Expr)
-  | or    (a b : Expr)
+/-- Biểu thức trên hệ {¬, ∧, ∨} và hằng. -/
+inductive BExpr where
+  | var   : Nat → BExpr
+  | const : Bool → BExpr
+  | not   : BExpr → BExpr
+  | and   : BExpr → BExpr → BExpr
+  | or    : BExpr → BExpr → BExpr
   deriving Repr
 
-/-- Pure NAND-only expression language. -/
-inductive NandExpr where
-  | var  (i : Nat)
-  | nand (a b : NandExpr)
-  deriving Repr
-
-/-- Pure NOR-only expression language. -/
-inductive NorExpr where
-  | var (i : Nat)
-  | nor (a b : NorExpr)
-  deriving Repr
-
-def Expr.eval (env : Env) : Expr → Bool
-  | .const b => b
+def BExpr.eval (env : Env) : BExpr → Bool
   | .var i   => env i
+  | .const b => b
   | .not e   => !(e.eval env)
   | .and a b => a.eval env && b.eval env
-  | .or  a b => a.eval env || b.eval env
+  | .or a b  => a.eval env || b.eval env
+
+/-- Biểu thức chỉ dùng cổng NAND (không có hằng: hằng được dựng từ biến 0). -/
+inductive NandExpr where
+  | var  : Nat → NandExpr
+  | nand : NandExpr → NandExpr → NandExpr
+  deriving Repr
 
 def NandExpr.eval (env : Env) : NandExpr → Bool
   | .var i    => env i
-  | .nand a b => bnand (a.eval env) (b.eval env)
+  | .nand a b => !(a.eval env && b.eval env)
+
+namespace NandExpr
+/-- x̄ = x ↑ x -/
+def neg (a : NandExpr) : NandExpr := nand a a
+/-- 1 = x ↑ (x ↑ x) -/
+def tt : NandExpr := nand (var 0) (neg (var 0))
+/-- 0 = 1̄ -/
+def ff : NandExpr := neg tt
+
+theorem eval_neg (env : Env) (a : NandExpr) : (neg a).eval env = !(a.eval env) := by
+  show (!(a.eval env && a.eval env)) = !(a.eval env)
+  generalize a.eval env = x
+  cases x <;> rfl
+
+theorem eval_nand (env : Env) (a b : NandExpr) :
+    (nand a b).eval env = !(a.eval env && b.eval env) := rfl
+end NandExpr
+
+/-- Phép dịch sang hệ {NAND} theo chứng minh Định lý 6.2e. -/
+def toNand : BExpr → NandExpr
+  | .var i       => .var i
+  | .const true  => NandExpr.tt
+  | .const false => NandExpr.ff
+  | .not e       => NandExpr.neg (toNand e)
+  | .and a b     => NandExpr.neg (.nand (toNand a) (toNand b))
+  | .or a b      => .nand (NandExpr.neg (toNand a)) (NandExpr.neg (toNand b))
+
+/-- **Định lý 6.2e (hình thức hóa).** Phép dịch bảo toàn giá trị tại mọi phép gán,
+nên mọi hàm Boole biểu diễn được chỉ bằng NAND. -/
+theorem toNand_correct (env : Env) : ∀ e : BExpr, (toNand e).eval env = e.eval env
+  | .var _ => rfl
+  | .const true => by
+      show (!(env 0 && !(env 0 && env 0))) = true
+      generalize env 0 = x
+      cases x <;> rfl
+  | .const false => by
+      show (!((!(env 0 && !(env 0 && env 0))) && (!(env 0 && !(env 0 && env 0))))) = false
+      generalize env 0 = x
+      cases x <;> rfl
+  | .not e => by
+      show (NandExpr.neg (toNand e)).eval env = !(e.eval env)
+      rw [NandExpr.eval_neg, toNand_correct env e]
+  | .and a b => by
+      show (NandExpr.neg (.nand (toNand a) (toNand b))).eval env = (a.eval env && b.eval env)
+      rw [NandExpr.eval_neg, NandExpr.eval_nand, toNand_correct env a, toNand_correct env b]
+      generalize a.eval env = x
+      generalize b.eval env = y
+      cases x <;> cases y <;> rfl
+  | .or a b => by
+      show (NandExpr.nand (NandExpr.neg (toNand a)) (NandExpr.neg (toNand b))).eval env
+        = (a.eval env || b.eval env)
+      rw [NandExpr.eval_nand, NandExpr.eval_neg, NandExpr.eval_neg,
+        toNand_correct env a, toNand_correct env b]
+      generalize a.eval env = x
+      generalize b.eval env = y
+      cases x <;> cases y <;> rfl
+
+/-- Biểu thức chỉ dùng cổng NOR. -/
+inductive NorExpr where
+  | var : Nat → NorExpr
+  | nor : NorExpr → NorExpr → NorExpr
+  deriving Repr
 
 def NorExpr.eval (env : Env) : NorExpr → Bool
   | .var i   => env i
-  | .nor a b => bnor (a.eval env) (b.eval env)
+  | .nor a b => !(a.eval env || b.eval env)
 
-/-- Helper combinators in NAND-only basis (Theorem 6.2(e)). -/
-def nNot (e : NandExpr) : NandExpr := .nand e e
-def nAnd (a b : NandExpr) : NandExpr := nNot (.nand a b)
-def nOr  (a b : NandExpr) : NandExpr := .nand (nNot a) (nNot b)
-def nOne : NandExpr := .nand (.var 0) (nNot (.var 0))
-def nZero : NandExpr := nNot nOne
+namespace NorExpr
+def neg (a : NorExpr) : NorExpr := nor a a
+/-- 0 = x ↓ (x ↓ x) -/
+def ff : NorExpr := nor (var 0) (neg (var 0))
+def tt : NorExpr := neg ff
 
-def toNand : Expr → NandExpr
-  | .const true  => nOne
-  | .const false => nZero
+theorem eval_neg (env : Env) (a : NorExpr) : (neg a).eval env = !(a.eval env) := by
+  show (!(a.eval env || a.eval env)) = !(a.eval env)
+  generalize a.eval env = x
+  cases x <;> rfl
+
+theorem eval_nor (env : Env) (a b : NorExpr) :
+    (nor a b).eval env = !(a.eval env || b.eval env) := rfl
+end NorExpr
+
+/-- Phép dịch đối ngẫu sang hệ {NOR} (Định lý 6.2f). -/
+def toNor : BExpr → NorExpr
   | .var i       => .var i
-  | .not e       => nNot (toNand e)
-  | .and a b     => nAnd (toNand a) (toNand b)
-  | .or  a b     => nOr  (toNand a) (toNand b)
+  | .const true  => NorExpr.tt
+  | .const false => NorExpr.ff
+  | .not e       => NorExpr.neg (toNor e)
+  | .and a b     => .nor (NorExpr.neg (toNor a)) (NorExpr.neg (toNor b))
+  | .or a b      => NorExpr.neg (.nor (toNor a) (toNor b))
 
-/-- Theorem 6.2(e): translating any {¬, ∧, ∨, 0, 1} formula to NAND-only preserves semantics. -/
-theorem toNand_correct (env : Env) (e : Expr) :
-    (toNand e).eval env = e.eval env := by
-  induction e with
-  | const b =>
-    cases b <;> cases (env 0) <;> decide
-  | var i => rfl
-  | not e ih =>
-    simp only [toNand, nNot, NandExpr.eval, Expr.eval, ih]
-    generalize e.eval env = v
-    cases v <;> decide
-  | and a b iha ihb =>
-    simp only [toNand, nAnd, nNot, NandExpr.eval, Expr.eval, iha, ihb]
-    generalize a.eval env = va
-    generalize b.eval env = vb
-    cases va <;> cases vb <;> decide
-  | or a b iha ihb =>
-    simp only [toNand, nOr, nNot, NandExpr.eval, Expr.eval, iha, ihb]
-    generalize a.eval env = va
-    generalize b.eval env = vb
-    cases va <;> cases vb <;> decide
+/-- **Định lý 6.2f (hình thức hóa).** -/
+theorem toNor_correct (env : Env) : ∀ e : BExpr, (toNor e).eval env = e.eval env
+  | .var _ => rfl
+  | .const true => by
+      show (!((!(env 0 || !(env 0 || env 0))) || (!(env 0 || !(env 0 || env 0))))) = true
+      generalize env 0 = x
+      cases x <;> rfl
+  | .const false => by
+      show (!(env 0 || !(env 0 || env 0))) = false
+      generalize env 0 = x
+      cases x <;> rfl
+  | .not e => by
+      show (NorExpr.neg (toNor e)).eval env = !(e.eval env)
+      rw [NorExpr.eval_neg, toNor_correct env e]
+  | .and a b => by
+      show (NorExpr.nor (NorExpr.neg (toNor a)) (NorExpr.neg (toNor b))).eval env
+        = (a.eval env && b.eval env)
+      rw [NorExpr.eval_nor, NorExpr.eval_neg, NorExpr.eval_neg,
+        toNor_correct env a, toNor_correct env b]
+      generalize a.eval env = x
+      generalize b.eval env = y
+      cases x <;> cases y <;> rfl
+  | .or a b => by
+      show (NorExpr.neg (.nor (toNor a) (toNor b))).eval env = (a.eval env || b.eval env)
+      rw [NorExpr.eval_neg, NorExpr.eval_nor, toNor_correct env a, toNor_correct env b]
+      generalize a.eval env = x
+      generalize b.eval env = y
+      cases x <;> cases y <;> rfl
 
-/-- Helper combinators in NOR-only basis (Theorem 6.2(f)). -/
-def rNot (e : NorExpr) : NorExpr := .nor e e
-def rOr  (a b : NorExpr) : NorExpr := rNot (.nor a b)
-def rAnd (a b : NorExpr) : NorExpr := .nor (rNot a) (rNot b)
-def rZero : NorExpr := .nor (.var 0) (rNot (.var 0))
-def rOne  : NorExpr := rNot rZero
+/-! ## 2. Dạng tuyển chuẩn tắc và phép biến đổi AND–OR → NAND–NAND -/
 
-def toNor : Expr → NorExpr
-  | .const true  => rOne
-  | .const false => rZero
-  | .var i       => .var i
-  | .not e       => rNot (toNor e)
-  | .and a b     => rAnd (toNor a) (toNor b)
-  | .or  a b     => rOr  (toNor a) (toNor b)
+/-- Từ tố: (chỉ số biến, cực tính); cực tính `true` là x, `false` là x̄. -/
+abbrev Lit := Nat × Bool
+/-- Hội sơ cấp (cube). -/
+abbrev Term := List Lit
+/-- Dạng tuyển chuẩn tắc (SOP). -/
+abbrev Sop := List Term
 
-/-- Theorem 6.2(f): translating any {¬, ∧, ∨, 0, 1} formula to NOR-only preserves semantics. -/
-theorem toNor_correct (env : Env) (e : Expr) :
-    (toNor e).eval env = e.eval env := by
-  induction e with
-  | const b =>
-    cases b <;> cases (env 0) <;> decide
-  | var i => rfl
-  | not e ih =>
-    simp only [toNor, rNot, NorExpr.eval, Expr.eval, ih]
-    generalize e.eval env = v
-    cases v <;> decide
-  | and a b iha ihb =>
-    simp only [toNor, rAnd, rNot, NorExpr.eval, Expr.eval, iha, ihb]
-    generalize a.eval env = va
-    generalize b.eval env = vb
-    cases va <;> cases vb <;> decide
-  | or a b iha ihb =>
-    simp only [toNor, rOr, rNot, NorExpr.eval, Expr.eval, iha, ihb]
-    generalize a.eval env = va
-    generalize b.eval env = vb
-    cases va <;> cases vb <;> decide
-
-/-! ### DNF semantics and list concatenation lemmas -/
-
-def litVal (env : Env) (l : Lit) : Bool :=
-  if l.2 then env l.1 else !(env l.1)
+def litVal (env : Env) : Lit → Bool
+  | (i, true)  => env i
+  | (i, false) => !(env i)
 
 def termVal (env : Env) : Term → Bool
-  | []      => true
-  | l :: ls => litVal env l && termVal env ls
+  | []     => true
+  | l :: t => litVal env l && termVal env t
 
 def sopVal (env : Env) : Sop → Bool
-  | []      => false
-  | t :: ts => termVal env t || sopVal env ts
+  | []     => false
+  | t :: d => termVal env t || sopVal env d
 
-def litCount : Sop → Nat
-  | []      => 0
-  | t :: ts => t.length + litCount ts
+/-- AND nhiều đầu vào trên danh sách tín hiệu. -/
+def allB : List Bool → Bool
+  | []      => true
+  | b :: bs => b && allB bs
 
-theorem termVal_append (env : Env) (a b : Term) :
-    termVal env (a ++ b) = (termVal env a && termVal env b) := by
-  induction a with
-  | nil => simp [termVal]
-  | cons l ls ih =>
-    simp only [List.cons_append, termVal, ih]
-    generalize litVal env l = v1
-    generalize termVal env ls = v2
-    generalize termVal env b = v3
-    cases v1 <;> cases v2 <;> cases v3 <;> decide
+/-- Cổng NAND nhiều đầu vào. -/
+def nandN (bs : List Bool) : Bool := !(allB bs)
 
-theorem sopVal_append (env : Env) (a b : Sop) :
-    sopVal env (a ++ b) = (sopVal env a || sopVal env b) := by
-  induction a with
-  | nil => simp [sopVal]
-  | cons t ts ih =>
-    simp only [List.cons_append, sopVal, ih]
-    generalize termVal env t = v1
-    generalize sopVal env ts = v2
-    generalize sopVal env b = v3
-    cases v1 <;> cases v2 <;> cases v3 <;> decide
+def litVals (env : Env) : Term → List Bool
+  | []     => []
+  | l :: t => litVal env l :: litVals env t
 
-theorem litCount_append (a b : Sop) :
-    litCount (a ++ b) = litCount a + litCount b := by
-  induction a with
-  | nil => simp [litCount]
-  | cons t ts ih =>
-    simp only [List.cons_append, litCount, ih]
-    omega
+/-- Tầng 1: mỗi hội sơ cấp thành một cổng NAND. -/
+def level1 (env : Env) : Sop → List Bool
+  | []     => []
+  | t :: d => nandN (litVals env t) :: level1 env d
 
-/-- Two-level NAND-NAND evaluation of a DNF (De Morgan cancels inner inversions). -/
-def nandNandEval (env : Env) (d : Sop) : Bool :=
-  !(d.foldr (fun t acc => !(termVal env t) && acc) true)
+/-- Tầng 2: một cổng NAND gom đầu ra tầng 1. -/
+def nandNand (env : Env) (d : Sop) : Bool := nandN (level1 env d)
 
-theorem nandNand_correct (env : Env) (d : Sop) :
-    nandNandEval env d = sopVal env d := by
-  unfold nandNandEval
-  induction d with
-  | nil => decide
-  | cons t ts ih =>
-    simp only [List.foldr_cons, sopVal]
-    generalize termVal env t = vt
-    generalize List.foldr (fun t acc => !(termVal env t) && acc) true ts = acc
-    rw [← ih]
-    cases vt <;> cases acc <;> decide
+theorem allB_litVals (env : Env) : ∀ t : Term, allB (litVals env t) = termVal env t
+  | [] => rfl
+  | l :: t => by
+      show (litVal env l && allB (litVals env t)) = (litVal env l && termVal env t)
+      rw [allB_litVals env t]
 
-/-! ### Quine-McCluskey merge lemma (Equation 2.1) -/
+/-- **Tính đúng của AND–OR → NAND–NAND**: mạch hai tầng NAND tính đúng hàm
+của dạng tuyển chuẩn tắc, tại mọi phép gán (quy nạp theo số hội sơ cấp). -/
+theorem nandNand_correct (env : Env) : ∀ d : Sop, nandNand env d = sopVal env d
+  | [] => rfl
+  | t :: d => by
+      have ih := nandNand_correct env d
+      show (!(allB (nandN (litVals env t) :: level1 env d))) = (termVal env t || sopVal env d)
+      rw [← ih]
+      show (!((!(allB (litVals env t))) && allB (level1 env d)))
+        = (termVal env t || !(allB (level1 env d)))
+      rw [allB_litVals env t]
+      generalize termVal env t = x
+      generalize allB (level1 env d) = y
+      cases x <;> cases y <;> rfl
 
+/-! ## 3. Bổ đề gộp của Quine–McCluskey -/
+
+/-- K là implicant của f: K = 1 ⇒ f = 1 (Định nghĩa 6.5). -/
 def Implicant (f : Env → Bool) (t : Term) : Prop :=
-  ∀ env : Env, termVal env t = true → f env = true
+  ∀ env, termVal env t = true → f env = true
 
-def Represents (f : Env → Bool) (d : Sop) : Prop :=
-  ∀ env : Env, sopVal env d = f env
+/-- x·K ∨ x̄·K = K. -/
+theorem merge_lemma (env : Env) (i : Nat) (t : Term) :
+    (termVal env ((i, true) :: t) || termVal env ((i, false) :: t)) = termVal env t := by
+  show ((env i && termVal env t) || (!(env i) && termVal env t)) = termVal env t
+  generalize env i = x
+  generalize termVal env t = y
+  cases x <;> cases y <;> rfl
 
-theorem merge_lemma (x k : Bool) :
-    ((x && k) || ((!x) && k)) = k := by
-  cases x <;> cases k <;> decide
+/-- Gộp hai implicant khác nhau đúng ở biến i cho một implicant (bước gộp QM đúng). -/
+theorem merge_implicant (f : Env → Bool) (i : Nat) (t : Term)
+    (h1 : Implicant f ((i, true) :: t)) (h0 : Implicant f ((i, false) :: t)) :
+    Implicant f t := by
+  intro env ht
+  cases hx : env i
+  · apply h0 env
+    show (!(env i) && termVal env t) = true
+    rw [hx, ht] <;> rfl
+  · apply h1 env
+    show (env i && termVal env t) = true
+    rw [hx, ht] <;> rfl
 
-theorem merge_implicant (f : Env → Bool) (i : Nat) (k : Term)
-    (h1 : Implicant f ((i, true) :: k))
-    (h0 : Implicant f ((i, false) :: k)) :
-    Implicant f k := by
-  intro env hk
-  cases hx : env i with
-  | true =>
-    apply h1 env
-    simp [termVal, litVal, hx, hk]
-  | false =>
-    apply h0 env
-    simp [termVal, litVal, hx, hk]
+/-! ## 4. Định lý 6.5: dạng tối thiểu chỉ gồm implicant nguyên tố -/
 
-/-! ### Theorem 6.5: every minimal DNF contains only prime implicants -/
+def lits : Term → Nat
+  | []     => 0
+  | _ :: t => lits t + 1
 
-theorem drop_literal (f : Env → Bool) (pre post : Sop) (t1 t2 : Term) (l : Lit)
-    (hrep : Represents f (pre ++ (t1 ++ l :: t2) :: post))
-    (hK : Implicant f (t1 ++ t2)) :
-    Represents f (pre ++ (t1 ++ t2) :: post) ∧
-    litCount (pre ++ (t1 ++ t2) :: post) < litCount (pre ++ (t1 ++ l :: t2) :: post) := by
-  constructor
-  · intro env
-    have hold := hrep env
-    rw [sopVal_append, sopVal_append] at hold ⊢
-    simp only [sopVal] at hold ⊢
-    have hmono : ∀ (a b : Bool), (a = true → b = true) → (a || b) = b := by
-      intro a b h; cases a <;> cases b <;> first | rfl | (exact absurd (h rfl) Bool.noConfusion)
-    -- Show new term implies f(env) and old term implies new term
-    have hold_imp_new : termVal env (t1 ++ l :: t2) = true → termVal env (t1 ++ t2) = true := by
-      rw [termVal_append, termVal_append]
-      simp only [termVal]
-      intro h
-      generalize termVal env t1 = v1 at h ⊢
-      generalize litVal env l = vl at h
-      generalize termVal env t2 = v2 at h ⊢
-      cases v1 <;> cases vl <;> cases v2 <;> simp_all
-    cases hnew : termVal env (t1 ++ t2) with
-    | false =>
-      have ht_old : termVal env (t1 ++ l :: t2) = false := by
-        cases ho : termVal env (t1 ++ l :: t2) with
-        | false => rfl
-        | true =>
-          have := hold_imp_new ho
-          rw [this] at hnew; cases hnew
-      rw [ht_old] at hold
-      exact hold
-    | true =>
-      have hf := hK env hnew
-      rw [hf]
-      generalize sopVal env pre = vp
-      cases vp <;> decide
-  · simp only [litCount_append, litCount, List.length_append, List.length_cons]
-    omega
+/-- Tổng số từ tố của một dạng tuyển chuẩn tắc. -/
+def litCount : Sop → Nat
+  | []     => 0
+  | t :: d => lits t + litCount d
 
+/-- D biểu diễn f. -/
+def Represents (f : Env → Bool) (d : Sop) : Prop := ∀ env, sopVal env d = f env
+
+/-- D là dạng tuyển chuẩn tắc tối thiểu của f theo số từ tố. -/
 def Minimal (f : Env → Bool) (d : Sop) : Prop :=
   Represents f d ∧ ∀ d' : Sop, Represents f d' → litCount d ≤ litCount d'
 
-/-- Theorem 6.5: in a minimum DNF, no literal can be removed while remaining an implicant. -/
+theorem termVal_append (env : Env) :
+    ∀ a b : Term, termVal env (a ++ b) = (termVal env a && termVal env b)
+  | [], b => by
+      show termVal env b = (true && termVal env b)
+      generalize termVal env b = y
+      cases y <;> rfl
+  | l :: a, b => by
+      show (litVal env l && termVal env (a ++ b)) = ((litVal env l && termVal env a) && termVal env b)
+      rw [termVal_append env a b]
+      generalize litVal env l = x
+      generalize termVal env a = y
+      generalize termVal env b = z
+      cases x <;> cases y <;> cases z <;> rfl
+
+theorem sopVal_append (env : Env) :
+    ∀ a b : Sop, sopVal env (a ++ b) = (sopVal env a || sopVal env b)
+  | [], b => by
+      show sopVal env b = (false || sopVal env b)
+      generalize sopVal env b = y
+      cases y <;> rfl
+  | t :: a, b => by
+      show (termVal env t || sopVal env (a ++ b)) = ((termVal env t || sopVal env a) || sopVal env b)
+      rw [sopVal_append env a b]
+      generalize termVal env t = x
+      generalize sopVal env a = y
+      generalize sopVal env b = z
+      cases x <;> cases y <;> cases z <;> rfl
+
+theorem lits_append : ∀ a b : Term, lits (a ++ b) = lits a + lits b
+  | [], b => by
+      show lits b = 0 + lits b
+      omega
+  | _ :: a, b => by
+      show lits (a ++ b) + 1 = (lits a + 1) + lits b
+      rw [lits_append a b] <;> omega
+
+theorem lits_cons (l : Lit) (t : Term) : lits (l :: t) = lits t + 1 := rfl
+
+theorem litCount_append : ∀ a b : Sop, litCount (a ++ b) = litCount a + litCount b
+  | [], b => by
+      show litCount b = 0 + litCount b
+      omega
+  | t :: a, b => by
+      show lits t + litCount (a ++ b) = (lits t + litCount a) + litCount b
+      rw [litCount_append a b] <;> omega
+
+theorem litCount_cons (t : Term) (d : Sop) : litCount (t :: d) = lits t + litCount d := rfl
+
+/-- **Bước then chốt.** Nếu bỏ từ tố l khỏi hội sơ cấp t₁ ++ l :: t₂ mà phần còn lại
+vẫn là implicant của f, thì dạng mới vẫn biểu diễn f và có ít từ tố hơn ngặt. -/
+theorem drop_literal (f : Env → Bool) (pre post : Sop) (t1 t2 : Term) (l : Lit)
+    (hD : Represents f (pre ++ (t1 ++ l :: t2) :: post))
+    (hK : Implicant f (t1 ++ t2)) :
+    Represents f (pre ++ (t1 ++ t2) :: post) ∧
+      litCount (pre ++ (t1 ++ t2) :: post) < litCount (pre ++ (t1 ++ l :: t2) :: post) := by
+  constructor
+  · intro env
+    have h := hD env
+    have hk := hK env
+    rw [sopVal_append] at h
+    rw [sopVal_append]
+    change (sopVal env pre || (termVal env (t1 ++ l :: t2) || sopVal env post)) = f env at h
+    change (sopVal env pre || (termVal env (t1 ++ t2) || sopVal env post)) = f env
+    rw [termVal_append] at h
+    rw [termVal_append] at hk
+    rw [termVal_append]
+    change (sopVal env pre || ((termVal env t1 && (litVal env l && termVal env t2))
+      || sopVal env post)) = f env at h
+    revert h hk
+    generalize sopVal env pre = a
+    generalize termVal env t1 = b
+    generalize litVal env l = c
+    generalize termVal env t2 = d
+    generalize sopVal env post = e
+    generalize f env = F
+    cases a <;> cases b <;> cases c <;> cases d <;> cases e <;> cases F <;> decide
+  · rw [litCount_append, litCount_append, litCount_cons, litCount_cons,
+      lits_append, lits_append, lits_cons]
+    omega
+
+/-- **Định lý 6.5 (hình thức hóa).** Trong một dạng tuyển chuẩn tắc tối thiểu của f,
+không hội sơ cấp nào bỏ được một từ tố mà vẫn là implicant – tức mọi hội sơ cấp
+đều là implicant nguyên tố. -/
 theorem minimal_terms_are_prime (f : Env → Bool) (d : Sop) (hmin : Minimal f d)
     (pre post : Sop) (t1 t2 : Term) (l : Lit) (hd : d = pre ++ (t1 ++ l :: t2) :: post) :
     ¬ Implicant f (t1 ++ t2) := by
@@ -279,28 +366,24 @@ theorem minimal_terms_are_prime (f : Env → Bool) (d : Sop) (hmin : Minimal f d
   have hlt := h.2
   omega
 
-/-! ### Textbook Example 6.7: f = Σ m(0, 1, 2, 5, 6, 7) -/
+/-! ## 5. Kiểm tra trên ví dụ của giáo trình (Ví dụ 6.7) -/
 
-def ex67_full : Sop :=
-  [ [(0,false),(1,false),(2,false)],
-    [(0,false),(1,false),(2,true)],
-    [(0,false),(1,true),(2,false)],
-    [(0,true),(1,false),(2,true)],
-    [(0,true),(1,true),(2,false)],
-    [(0,true),(1,true),(2,true)] ]
+/-- f = Σm(0,1,2,5,6,7) và dạng tối thiểu x̄ȳ ∨ yz̄ ∨ xz (biến 0 = x, 1 = y, 2 = z). -/
+def fCanonical : Sop :=
+  [[(0, false), (1, false), (2, false)], [(0, false), (1, false), (2, true)],
+   [(0, false), (1, true), (2, false)], [(0, true), (1, false), (2, true)],
+   [(0, true), (1, true), (2, false)], [(0, true), (1, true), (2, true)]]
 
-def ex67_min : Sop :=
-  [ [(0,false),(1,false)],
-    [(1,true),(2,false)],
-    [(0,true),(2,true)] ]
+def fMinimal : Sop := [[(0, false), (1, false)], [(1, true), (2, false)], [(0, true), (2, true)]]
 
-theorem example_6_7 (x y z : Bool) :
-    let env : Env := fun i => match i with | 0 => x | 1 => y | _ => z
-    sopVal env ex67_min = sopVal env ex67_full := by
-  cases x <;> cases y <;> cases z <;> decide
+/-- Hai dạng bằng nhau trên mọi phép gán của ba biến (Lean duyệt 2³ trường hợp). -/
+theorem example_6_7 : ∀ x y z : Bool,
+    sopVal (fun i => if i = 0 then x else if i = 1 then y else z) fCanonical =
+    sopVal (fun i => if i = 0 then x else if i = 1 then y else z) fMinimal := by
+  decide
 
-theorem example_6_7_counts :
-    litCount ex67_min = 6 ∧ litCount ex67_full = 18 := by
+/-- Dạng tối thiểu dùng 6 từ tố, dạng chuẩn tắc hoàn toàn dùng 18. -/
+theorem example_6_7_counts : litCount fMinimal = 6 ∧ litCount fCanonical = 18 := by
   decide
 
 end LogicSynth
